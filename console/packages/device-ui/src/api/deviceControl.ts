@@ -18,6 +18,7 @@ export interface ControlView {
   session_id: string;
   epoch: string;
   expires_at: number;
+  server_time?: number;
   requester?: string;
   request_id?: string;
   request_until?: number;
@@ -100,13 +101,22 @@ export class DeviceControl {
       if (!prior.ok) throw new Error('The previous action failed. Check the session before continuing.');
       action = 'status';
     }
+    const started = Date.now();
     const { result } = await this.command(device, session, 'session.control', {
       action, request_id: before?.request_id,
     });
     const v = result as ControlView;
     if (v?.session_id !== session || !v.epoch || !v.owner || !Number.isFinite(v.expires_at)) throw unavailable();
-    this.views.set(id, v);
-    return v;
+    // Host and browser clocks may differ by more than a lease. Base the
+    // remaining interval on request start so relay latency never extends it.
+    const host = v.server_time;
+    const local = typeof host === 'number' && Number.isFinite(host) ? {
+      ...v,
+      expires_at: started + (v.expires_at - host),
+      request_until: v.request_until ? started + (v.request_until - host) : undefined,
+    } : v;
+    this.views.set(id, local);
+    return local;
   }
 
   async command(device: string, session: string, kind: keyof typeof routes, body: Record<string, unknown>) {

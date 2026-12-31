@@ -438,6 +438,19 @@ describe('encrypted session control', () => {
     return { api: withDeviceCrypto(raw.api, crypto), state, commands, read, faults, raw };
   }
 
+  it('uses host intervals across different clocks and expires stale writers', async () => {
+    const { api, state } = await relay();
+    Object.assign(state, { server_time: 1000, expires_at: 91000, request_until: 61000 });
+    const start = Date.now();
+    const first = await api.control!.update(DEVICE, 's1', 'join');
+    expect(first.expires_at).toBeGreaterThanOrEqual(start + 90000);
+    expect(first.request_until).toBeGreaterThanOrEqual(start + 60000);
+    await api.stopSession(DEVICE, 's1');
+    Object.assign(state, { server_time: Date.now() + 90100, expires_at: Date.now() + 90000 });
+    await api.control!.update(DEVICE, 's1', 'status');
+    await expect(api.stopSession(DEVICE, 's1')).rejects.toThrow();
+  });
+
   it('binds messages, stop and approval to the current session and revokes stale writers', async () => {
     const { api, commands, state, raw } = await relay();
     await expect(api.stopSession(DEVICE, 's1')).rejects.toThrow();
