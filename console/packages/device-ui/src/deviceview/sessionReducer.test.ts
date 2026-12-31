@@ -17,6 +17,13 @@ function ev(seq: number, kind: string, data?: unknown): DeviceSessionEvent {
 }
 
 describe('reduceDeviceEvents — dedupe + ordering', () => {
+  it('does not move a completed turn back to running when backfill arrives late', () => {
+    const completed = reduceDeviceEvents(initialDeviceSessionState(), ev(3, 'agent_done'));
+    const backfilled = reduceDeviceEvents(completed, [ev(1, 'agent_start'), ev(2, 'task_status', { status: 'running' })]);
+    expect(backfilled.events.map(e => e.seq)).toEqual([1, 2, 3]);
+    expect(backfilled.agentRunning).toBe(false);
+  });
+
   it('dedupes by seq across backlog and live (replay-then-live overlap)', () => {
     let s = initialDeviceSessionState();
     s = reduceDeviceEvents(s, [ev(1, 'agent_start'), ev(2, 'user_message', { content: 'a' })]);

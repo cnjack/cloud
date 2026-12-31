@@ -182,3 +182,5 @@ export {
   registerDeviceUiResources,
   deviceUiInterpolation,
 } from './i18n';
+
+export { useSessionControl, DeviceControlBar } from './product/useSessionControl';

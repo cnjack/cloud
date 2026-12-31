@@ -106,12 +106,16 @@ export function reduceDeviceEvents(
     if (ev.seq > lastSeq) lastSeq = ev.seq;
   }
 
+  // Backfill can arrive after a more recent live event. Recover the
+  // lifecycle from sequence order, without rewinding a later stream.
+  if (needsSort) fresh.sort((a, b) => a.seq - b.seq);
   // Derived lifecycle + streaming-bubble finalization.
   let streamingText = state.streamingText;
   let finalizedText = state.finalizedText;
   let agentRunning = state.agentRunning;
   let nextLocalId = state.nextLocalId;
   for (const ev of fresh) {
+    if (ev.seq < state.lastSeq && ev.kind !== 'agent_message') continue;
     const data = asRecord(ev.payload?.data);
     switch (ev.kind) {
       case 'agent_start':
@@ -156,6 +160,20 @@ export function reduceDeviceEvents(
     }
   }
 
+  if (needsSort) {
+    for (let i = events.length - 1; i >= 0; i--) {
+      const ev = events[i]!;
+      if (ev.kind === 'agent_start' || ev.kind === 'agent_done') {
+        agentRunning = ev.kind === 'agent_start';
+        break;
+      }
+      const status = ev.kind === 'task_status' && asRecord(ev.payload.data)?.status;
+      if (typeof status === 'string') {
+        agentRunning = status === 'running';
+        break;
+      }
+    }
+  }
   return { events, lastSeq, seen, streamingText, finalizedText, agentRunning, tokenSnapshot: state.tokenSnapshot, nextLocalId };
 }
 

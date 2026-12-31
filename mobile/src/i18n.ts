@@ -67,6 +67,7 @@ const en: ShellBundle = {
       toggle: 'Session options',
     },
     session: {
+      unavailable: 'Session unavailable',
       sendFailed: 'Could not send: {message}',
       deviceOffline: 'Device is offline',
       streamError: 'Live stream interrupted — reconnecting…',
@@ -128,6 +129,7 @@ const zhHans: ShellBundle = {
       toggle: '会话选项',
     },
     session: {
+      unavailable: '会话不可用',
       sendFailed: '发送失败：{message}',
       deviceOffline: '设备已离线',
       streamError: '实时流中断——正在重连…',
@@ -189,6 +191,7 @@ const zhHant: ShellBundle = {
       toggle: '工作階段選項',
     },
     session: {
+      unavailable: '工作階段無法使用',
       sendFailed: '傳送失敗：{message}',
       deviceOffline: '裝置已離線',
       streamError: '即時串流中斷——重新連線中…',
@@ -250,6 +253,7 @@ const ja: ShellBundle = {
       toggle: 'セッションオプション',
     },
     session: {
+      unavailable: 'セッションを利用できません',
       sendFailed: '送信できませんでした: {message}',
       deviceOffline: 'デバイスはオフラインです',
       streamError: 'ライブストリームが中断されました — 再接続中…',
@@ -311,6 +315,7 @@ const ko: ShellBundle = {
       toggle: '세션 옵션',
     },
     session: {
+      unavailable: '세션을 사용할 수 없습니다',
       sendFailed: '전송할 수 없습니다: {message}',
       deviceOffline: '디바이스가 오프라인입니다',
       streamError: '라이브 스트림 중단 — 재연결 중…',

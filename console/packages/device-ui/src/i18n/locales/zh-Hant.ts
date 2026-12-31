@@ -21,6 +21,26 @@ export default {
     }
   },
   "device": {
+    "handoff": {
+      "title": "工作階段控制權",
+      "you": "本視窗控制",
+      "progress": "最近進展",
+      "loading": "正在確認控制權…",
+      "unsupported": "主機版本不支援接管，目前僅供檢視。",
+      "unavailable": "無法確認控制權，目前僅供檢視。",
+      "observer": "目前僅供檢視，由另一端控制。",
+      "waiting": "等待對方確認，期間可繼續檢視。",
+      "denied": "接管請求遭拒，仍可檢視工作階段。",
+      "occupied": "另一端已申請接管，目前僅供檢視。",
+      "expired": "控制端已離線，接管後可繼續操作。",
+      "pending": "{name} 請求接管這個工作階段。",
+      "request": "請求接管",
+      "deny": "拒絕",
+      "allow": "允許",
+      "recover": "接管",
+      "join": "重新整理",
+      "gap": "部分輸出已超出快取，正在核對已儲存的記錄。"
+    },
     "compose": {
       "project": "工作目錄",
       "model": "模型",

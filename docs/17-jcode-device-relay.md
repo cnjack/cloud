@@ -139,6 +139,12 @@ users ──< devices ──< device_sessions ──< device_events (seq 只追�
 - 已有会话的 `chat.send`、`approval.respond`、`chat.stop`、`workspace.draft_pr` 在原有密文正文中附带相同的 control 绑定。由本机在执行时核验。新会话仍按真实 session_id 回执导航。协商不启动模型，不改变活动会话。仅当前配对密钥可解密，撤销沿用 §6.4 换钥。
 - `control_changed` 是可丢失的加密刷新提示。重连按现有 after_seq 补读持久事件并重新查询控制状态。最终写权限由设备裁决，缓存不能授权。
 
+#### 离线撤销与重连
+
+撤销配对后，设备在下一轮索引同步时用当前代次重新上报能力与会话元数据。控制台和移动端先核对配对状态，再读取新代次的能力。被撤销端丢弃本机配对材料，回到配对入口。已批准端通过自己的配对记录更新当前密钥，仅将本机本来持有的旧代次加密保留在原有安全存储中，用于读取既有事件。发送、审批、停止和控制协商均只使用当前代次。新加入者不会收到旧密钥，无法读取的历史会显示缺口。撤销无法收回已经到达客户端的历史副本。
+
+在隔离环境中先运行 J9。用两个独立浏览器完成配对，确认能打开同一会话，关闭这两个页面，在设备端撤销其中一个。再打开两端并刷新，确认被撤销端没有会话内容和控制入口，保留端能读到旧消息并协商新的控制权。新浏览器配对后不应能读取旧代次内容。
+
 ## 5. 数据模型（migration 草案）
 
 > 实现注记（0030_device.sql）：主键/外键实际采用 TEXT（`domain.NewID()` hex），对齐现有 `users(id)` 类型；FK 均 `ON DELETE CASCADE`；`devices.pubkey` 允许空串占位（token 颁发时建行，pubkey 待 register 才到）。M3 relay 阶段 wire 上的 `meta`/`payload` 为明文 JSON，原样字节存入 `device_sessions.meta` / `device_events.envelope` / `device_commands.envelope,result`（bytea），服务端不解析；M5 E2EE 上线后这些列直接改存密文，表结构不变。下方 SQL 为逻辑模型。

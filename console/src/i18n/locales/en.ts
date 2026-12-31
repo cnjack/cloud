@@ -277,6 +277,26 @@ export default {
   },
 
   device: {
+    handoff: {
+      title: 'Session control',
+      you: 'You control',
+      progress: 'Last progress',
+      loading: 'Checking session control…',
+      unsupported: 'Update the host to control this session. Viewing only.',
+      unavailable: 'Control could not be verified. Viewing only.',
+      observer: 'Viewing only. The other window controls this session.',
+      waiting: 'Waiting for the controller. You can keep reading.',
+      denied: 'Request declined. You can still view this session.',
+      occupied: 'Another window has already requested control.',
+      expired: 'The controller is offline. Take control to continue.',
+      pending: '{name} wants to control this session.',
+      request: 'Request control',
+      deny: 'Decline',
+      allow: 'Allow',
+      recover: 'Take control',
+      join: 'Refresh',
+      gap: 'Some output is no longer available. Checking saved history.',
+    },
     compose: {
       project: 'Working directory',
       model: 'Model',

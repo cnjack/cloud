@@ -21,6 +21,26 @@ export default {
     }
   },
   "device": {
+    "handoff": {
+      "title": "会话控制权",
+      "you": "本窗口控制",
+      "progress": "最近进展",
+      "loading": "正在确认控制权…",
+      "unsupported": "主机版本不支持接管，当前只读。",
+      "unavailable": "暂时无法确认控制权，当前只读。",
+      "observer": "当前只读，由另一端控制。",
+      "waiting": "等待对方确认，期间可以继续查看。",
+      "denied": "接管请求已被拒绝，仍可查看会话。",
+      "occupied": "另一端已申请接管，目前只读。",
+      "expired": "控制端已失联，接管后可继续操作。",
+      "pending": "{name} 请求接管本会话。",
+      "request": "请求接管",
+      "deny": "拒绝",
+      "allow": "允许",
+      "recover": "接管会话",
+      "join": "刷新",
+      "gap": "部分输出已超出缓存，正在核对已保存的记录。"
+    },
     "compose": {
       "project": "工作目录",
       "model": "模型",

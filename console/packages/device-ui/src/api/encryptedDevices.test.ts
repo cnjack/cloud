@@ -412,3 +412,120 @@ it('seals the reviewed draft identity and rejects plaintext delivery acknowledgm
   const plaintext = withDeviceCrypto(fakeInner({ createWorkspaceDraftPREnvelope: async () => ({ status: 'acked', result: { url: 'https://github.com/owner/repo/pull/1', branch: 'branch' } }) }).api, crypto);
   await expect(plaintext.createWorkspaceDraftPR(DEVICE, 's1', request)).rejects.toThrow('unencrypted');
 });
+
+describe('encrypted session control', () => {
+  async function relay() {
+    const { store, crypto } = cryptoWithCek();
+    await store.put(DEVICE, { cek: CEK_RAW, keyGen: 1 });
+    const commands: Array<{ route: string; body: Record<string, unknown> }> = [];
+    const state = { owner: 'Browser', session_id: 's1', state: 'controller', epoch: 'epoch-1', expires_at: Date.now() + 60000 };
+    const faults = { lost: false, plain: false };
+    const read: string[] = [];
+    const raw = fakeInner({
+      enqueueSessionEnvelope: async (_, sid, route, envelope) => {
+        expect(isEnvelope(envelope)).toBe(true);
+        const body = await decryptJson(await importCek(CEK_RAW), envelope) as Record<string, unknown>;
+        commands.push({ route, body });
+        return { command_id: String(commands.length), session_id: sid };
+      },
+      getCommandState: async (_, command) => {
+        read.push(command);
+        if (faults.lost) throw new Error('interrupted');
+        const data = commands[Number(command) - 1]?.route === 'control' ? state : { ok: true };
+        return { status: 'acked', result: faults.plain ? data : await sealedMeta(data) };
+      },
+    });
+    return { api: withDeviceCrypto(raw.api, crypto), state, commands, read, faults, raw };
+  }
+
+  it('binds messages, stop and approval to the current session and revokes stale writers', async () => {
+    const { api, commands, state, raw } = await relay();
+    await expect(api.stopSession(DEVICE, 's1')).rejects.toThrow();
+    await api.control!.update(DEVICE, 's1', 'join');
+    await expect(api.stopSession(DEVICE, 's2')).rejects.toThrow();
+    await api.sendMessage(DEVICE, 's1', 'private text');
+    await api.respondApproval(DEVICE, 's1', 'approval-1', 'approve');
+    await api.stopSession(DEVICE, 's1');
+    expect(commands.map(c => c.route)).toEqual(['control', 'messages', 'approval', 'stop']);
+    const client = (commands[0]!.body.control as { client: string }).client;
+    expect(client).toMatch(/^[a-f0-9]{64}$/);
+    expect(commands.slice(1).map(c => c.body.control)).toEqual(
+      ['chat.send', 'approval.respond', 'chat.stop'].map(kind => ({
+        kind, client, device_id: DEVICE, session_id: 's1', epoch: 'epoch-1',
+      })),
+    );
+    state.state = 'observer';
+    state.epoch = 'epoch-2';
+    await api.control!.update(DEVICE, 's1', 'status');
+    await expect(api.respondApproval(DEVICE, 's1', 'approval-1', 'approve')).rejects.toThrow();
+    expect(raw.approvalEnvelopeBodies).toHaveLength(0);
+    expect(commands).toHaveLength(5);
+  });
+
+  it('reads the lost receipt before a new action and does not resubmit the write', async () => {
+    const { api, read, faults, commands } = await relay();
+    await api.control!.update(DEVICE, 's1', 'join');
+    faults.lost = true;
+    await expect(api.sendMessage(DEVICE, 's1', 'one')).rejects.toThrow('interrupted');
+    await expect(api.sendMessage(DEVICE, 's1', 'one')).rejects.toThrow();
+    faults.lost = false;
+    await api.control!.update(DEVICE, 's1', 'recover');
+    expect(read).toEqual(['1', '2', '2', '3']);
+    expect(commands.map(c => c.route)).toEqual(['control', 'messages', 'control']);
+    expect(commands[2]!.body.action).toBe('status');
+  });
+
+  it('never grants control on a plaintext receipt, wrong session or expired proof', async () => {
+    const { api, state, faults } = await relay();
+    faults.plain = true;
+    await expect(api.control!.update(DEVICE, 's1', 'join')).rejects.toThrow();
+    faults.plain = false;
+    state.session_id = 'other';
+    await expect(api.control!.update(DEVICE, 's1', 'join')).rejects.toThrow();
+    state.session_id = 's1';
+    state.expires_at = Date.now() - 1;
+    await api.control!.update(DEVICE, 's1', 'join');
+    await expect(api.stopSession(DEVICE, 's1')).rejects.toThrow();
+  });
+});
+
+describe('offline pairing revocation', () => {
+  it('revokes the selected offline client and preserves history only for an existing approved one', async () => {
+    const { generatePairingKeys, wrapCekForClient } = await import('../devicecrypto/pairing');
+    const pair = await generatePairingKeys();
+    const next = crypto.getRandomValues(new Uint8Array(32));
+    const wrap = await wrapCekForClient(pair.pubkeyBase64, next, 2);
+    const oldEvent = await sealedMeta({ type: 'user_message', data: { content: 'before' } });
+    const current = await encryptJson(await importCek(next), 2, { session_control: 1 });
+    const server = fakeInner({
+      listDevices: async () => [{ id: DEVICE, name: 'd', online: true, e2ee: true, key_gen: 2, capabilities: current as never }],
+      getPairing: async (_, id) => id === 'retained'
+        ? { status: 'approved', key_gen: 2, wrap }
+        : { status: 'revoked', key_gen: 2 },
+      listSessionEvents: async () => [{ seq: 1, kind: 'user_message', payload: oldEvent as never, ts: 't' }],
+    });
+    for (const pairingId of ['retained', 'lost', 'new']) {
+      const { crypto: keys, store } = cryptoWithCek();
+      const client = withDeviceCrypto(server.api, keys);
+      await store.put(DEVICE, pairingId === 'new'
+        ? { pairingId, cek: next, keyGen: 2 }
+        : { pairingId, privateKeyJwk: pair.privateKeyJwk, cek: CEK_RAW, keyGen: 1 });
+      const devices = await client.listDevices();
+      if (pairingId === 'lost') {
+        expect(await keys.getKey(DEVICE)).toBeNull();
+        expect(await store.get(DEVICE)).toBeNull();
+        continue;
+      }
+      expect(await keys.getKeyGen(DEVICE)).toBe(2);
+      expect(devices[0]!.capabilities).toEqual({ session_control: 1 });
+      const events = await client.listSessionEvents(DEVICE, 'session', 0, 200);
+      if (pairingId === 'new') {
+        expect(events[0]!.kind).toBe('replay_gap');
+      } else {
+        expect(events[0]!.payload.data).toEqual({ content: 'before' });
+        await client.stopSession(DEVICE, 'session');
+        expect(server.stopEnvelopeBodies.at(-1)).toMatchObject({ key_gen: 2 });
+      }
+    }
+  });
+});

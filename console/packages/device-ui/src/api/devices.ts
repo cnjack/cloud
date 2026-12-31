@@ -8,6 +8,7 @@
  * DeviceApi; the app builds the real one from the auth token getter.
  */
 import { ApiError, type TokenSource } from './errors';
+import type { DeviceControl, CommandRoute } from './deviceControl';
 import type { DeviceEnvelope } from '../devicecrypto/envelope';
 import type { DeviceWrap } from '../devicecrypto/pairing';
 
@@ -43,6 +44,7 @@ export interface Device {
 
 /** The device-side compose surface mirrored by the connector (M12). */
 export interface DeviceCapabilities {
+  session_control?: number;
   workspace_actions?: string[];
   current_workspace?: { path: string; kind: 'project' | 'scratch' };
   projects?: DeviceCapabilityProject[];
@@ -241,6 +243,8 @@ export interface DeviceDraftPRRequest { repository_url: string; revision: string
 export interface DeviceDraftPRResult { url: string; branch: string; commit?: string; base: string; }
 
 export interface DeviceApi {
+  control?: DeviceControl;
+  enqueueSessionEnvelope?(deviceId: string, sessionId: string, route: CommandRoute, envelope: DeviceEnvelope): Promise<SendMessageResult>;
   listDevices(): Promise<Device[]>;
   /** Session-bound inspection is available only through the E2EE wrapper. */
   prepareWorkspaceDraftPR(deviceId: string, sessionId: string): Promise<DeviceWorkspaceChanges>;
@@ -357,6 +361,10 @@ export function createDeviceApi(token: TokenSource, options: DeviceApiOptions = 
   }
 
   return {
+    enqueueSessionEnvelope: (deviceId, sessionId, route, envelope) =>
+      req<SendMessageResult>(dev(deviceId) + '/sessions/' + encodeURIComponent(sessionId) + '/' + route, {
+        method: 'POST', body: JSON.stringify({ envelope }),
+      }),
     prepareWorkspaceDraftPR: async () => { throw new Error('Pair this browser with the device before reviewing a draft pull request'); },
     prepareWorkspaceDraftPREnvelope: async (deviceId, sessionId, envelope) => {
       const accepted = await req<SendMessageResult>(`${dev(deviceId)}/sessions/${encodeURIComponent(sessionId)}/draft-pr/preview`, { method: 'POST', body: JSON.stringify({ envelope }) });

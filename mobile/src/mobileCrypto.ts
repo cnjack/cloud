@@ -22,6 +22,7 @@ function serialize(value: StoredCek): string {
     keyGen: value.keyGen,
     pairingId: value.pairingId,
     privateKeyJwk: value.privateKeyJwk,
+    history: value.history,
   });
 }
 
@@ -32,11 +33,13 @@ function deserialize(raw: string): StoredCek | null {
       keyGen?: unknown;
       pairingId?: unknown;
       privateKeyJwk?: unknown;
+      history?: StoredCek['history'];
     };
     if (!Array.isArray(value.cek) || typeof value.keyGen !== 'number') return null;
     return {
       cek: new Uint8Array(value.cek as number[]),
       keyGen: value.keyGen,
+      history: value.history,
       pairingId: typeof value.pairingId === 'string' ? value.pairingId : undefined,
       privateKeyJwk: (value.privateKeyJwk as JsonWebKey | undefined) ?? undefined,
     };
