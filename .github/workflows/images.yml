@@ -54,6 +54,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Test Runner Profile readback
+        run: bash runner/profiles/verify-published-test.sh
       - id: release
         name: Derive release version from git tags
         run: |
@@ -127,6 +129,8 @@ jobs:
 
   runner:
     needs: version
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -173,7 +177,8 @@ jobs:
             type=raw,value=v${{ needs.version.outputs.version }}
             type=raw,value=latest
             type=sha,format=long
-      - uses: docker/build-push-action@v6
+      - id: publish
+        uses: docker/build-push-action@v6
         with:
           context: runner
           platforms: linux/amd64
@@ -226,7 +231,8 @@ jobs:
             type=raw,value=v${{ needs.version.outputs.version }}
             type=raw,value=latest
             type=sha,format=long
-      - name: Build and publish ${{ matrix.profile }} Runner Profile
+      - id: publish
+        name: Build and publish ${{ matrix.profile }} Runner Profile
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -238,7 +244,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
-            BASE_IMAGE=${{ env.REGISTRY }}/${{ github.repository_owner }}/jcloud-runner:sha-${{ github.sha }}
+            BASE_IMAGE=${{ env.REGISTRY }}/${{ github.repository_owner }}/jcloud-runner@${{ needs.runner.outputs.digest }}
             GO_SOURCE_IMAGE=golang:1.24-bookworm@sha256:1a6d4452c65dea36aac2e2d606b01b4a029ec90cc1ae53890540ce6173ea77ac
             NODE_SOURCE_IMAGE=node:22-bookworm-slim@sha256:f32b81066cde10a75dbac96646099533316d94bac4150c55da1636e1f0ffdc46
             PYTHON_SOURCE_IMAGE=python:3.13-bookworm@sha256:353cf2106d143e1d28f5d7c10c5f5c0387085bba22ef0f7f7e52c2c330fb1779
@@ -247,9 +253,10 @@ jobs:
           cache-to: type=gha,mode=max,scope=runner-profile-${{ matrix.profile }}
       - name: Verify ${{ matrix.profile }} toolchain
         env:
-          PROFILE_IMAGE: ${{ env.REGISTRY }}/${{ github.repository_owner }}/jcloud-runner-${{ matrix.profile }}:sha-${{ github.sha }}
+          PROFILE_IMAGE: ${{ env.REGISTRY }}/${{ github.repository_owner }}/jcloud-runner-${{ matrix.profile }}@${{ steps.publish.outputs.digest }}
           VERIFY_COMMAND: ${{ matrix.verify }}
-        run: docker run --rm --entrypoint /bin/sh "$PROFILE_IMAGE" -c "$VERIFY_COMMAND"
+        timeout-minutes: 12
+        run: bash runner/profiles/verify-published.sh
 
   cube-runner:
     name: cube-runner (${{ matrix.profile }})
