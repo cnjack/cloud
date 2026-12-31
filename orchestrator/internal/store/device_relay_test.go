@@ -307,6 +307,29 @@ func testDeviceRelayCommands(t *testing.T, st deviceRelayStore, d *domain.Device
 	if err := st.AckDeviceCommand(ctx, deviceID, "c9", domain.DeviceCommandAcked, nil, now); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("ack other's: err=%v want ErrNotFound", err)
 	}
+
+	// Expiring negotiations must never remove other devices or task receipts.
+	old := now.Add(-25 * time.Hour)
+	older := mk("another", domain.DeviceCmdSessionControl, &sid, old)
+	older.DeviceID = otherDevice.ID
+	for _, cmd := range []*domain.DeviceCommand{
+		older, mk("expired", domain.DeviceCmdSessionControl, &sid, old),
+		mk("approval", domain.DeviceCmdApprovalRespond, &sid, old),
+		mk("recent", domain.DeviceCmdSessionControl, &sid, now.Add(-time.Minute)),
+		mk("current", domain.DeviceCmdSessionControl, &sid, now),
+	} {
+		if err := st.CreateDeviceCommand(ctx, cmd); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.GetDeviceCommand(ctx, deviceID, "expired"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expired: %v", err)
+	}
+	for id, dev := range map[string]string{"another": otherDevice.ID, "approval": deviceID, "recent": deviceID, "current": deviceID} {
+		if _, err := st.GetDeviceCommand(ctx, dev, id); err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+	}
 }
 
 func testDeviceRelayListForUser(t *testing.T, st deviceRelayStore, deviceID, userID string) {

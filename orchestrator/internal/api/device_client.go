@@ -614,15 +614,22 @@ func (s *Server) handleDeviceApproval(w http.ResponseWriter, r *http.Request) {
 // handleDeviceSessionChanges routes an opaque, session-bound inspection command.
 // File names, paths and patches remain inside end-to-end encrypted payloads.
 func (s *Server) handleDeviceSessionChanges(w http.ResponseWriter, r *http.Request) {
-	s.handleDeviceSessionWorkspaceCommand(w, r, domain.DeviceCmdWorkspaceChanges)
+	s.routeEncryptedSessionCommand(w, r, domain.DeviceCmdWorkspaceChanges)
 }
 func (s *Server) handleDeviceSessionDraftPreview(w http.ResponseWriter, r *http.Request) {
-	s.handleDeviceSessionWorkspaceCommand(w, r, domain.DeviceCmdWorkspaceDraftPreview)
+	s.routeEncryptedSessionCommand(w, r, domain.DeviceCmdWorkspaceDraftPreview)
 }
 func (s *Server) handleDeviceSessionDraftPR(w http.ResponseWriter, r *http.Request) {
-	s.handleDeviceSessionWorkspaceCommand(w, r, domain.DeviceCmdWorkspaceDraftPR)
+	s.routeEncryptedSessionCommand(w, r, domain.DeviceCmdWorkspaceDraftPR)
 }
-func (s *Server) handleDeviceSessionWorkspaceCommand(w http.ResponseWriter, r *http.Request, kind string) {
+
+// handleDeviceSessionControl routes opaque lease negotiations to the desktop.
+// A 202 is a queue receipt. Only the desktop can grant control.
+func (s *Server) handleDeviceSessionControl(w http.ResponseWriter, r *http.Request) {
+	s.routeEncryptedSessionCommand(w, r, domain.DeviceCmdSessionControl)
+}
+
+func (s *Server) routeEncryptedSessionCommand(w http.ResponseWriter, r *http.Request, kind string) {
 	d := s.authorizeDevice(w, r, r.PathValue("id"))
 	if d == nil {
 		return
@@ -639,8 +646,8 @@ func (s *Server) handleDeviceSessionWorkspaceCommand(w http.ResponseWriter, r *h
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON: "+err.Error())
 		return
 	}
-	if len(req.Envelope) == 0 {
-		writeError(w, http.StatusConflict, "pairing_required", "pair this client and send an encrypted inspection command")
+	if len(req.Envelope) == 0 || (kind == domain.DeviceCmdSessionControl && !d.E2EE) {
+		writeError(w, http.StatusConflict, "pairing_required", "pair this client and send an encrypted session command")
 		return
 	}
 	env, err := commandEnvelopePayload(req.Envelope)

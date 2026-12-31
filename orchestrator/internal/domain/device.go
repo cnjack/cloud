@@ -120,6 +120,7 @@ const (
 	DeviceCmdWorkspaceChanges      = "workspace.changes"
 	DeviceCmdWorkspaceDraftPreview = "workspace.draft_preview"
 	DeviceCmdWorkspaceDraftPR      = "workspace.draft_pr"
+	DeviceCmdSessionControl        = "session.control"
 )
 
 // DeviceCommand lifecycle states (docs/17 §5): pending (queued) → delivered

@@ -131,6 +131,14 @@ users ──< devices ──< device_sessions ──< device_events (seq 只追�
 
 > 实现注记（M3，jcode `internal/cloud/events.go`）：wire kind 直接沿用 jcode WS 事件名——durable 有 `user_message` / `agent_message` / `tool_call` / `tool_result` / `approval_request` / `ask_user_request` / `agent_start` / `agent_done` / `task_status` / `todo_update` / `goal_update` / `session_reset` / `mode_changed` / `model_changed` / `subagent_event`；ephemeral 有 `agent_text` / `token_update` / `subagent_progress`。其中 **`agent_message` 不是 jcode 原生事件**：jcode 只发 token 级 `agent_text`，connector 在事件泵里按 session 累积 delta，收到同 session 的 `agent_done` 时合成一条 `{kind:"agent_message", payload:{data:{text: 全文, error, stopped}}}` 紧跟 `agent_done` 上传（buffer 上限 256KB 截断；`session_reset` 清空；connector 重启丢失未定稿 buffer）。
 
+### 4.5 会话控制 v1
+
+- 设备在加密的 capabilities 声明 `session_control: 1`。跨端控制只适用于开启 E2EE 的配对设备和已有会话。旧版客户端在未托管任务沿用旧路径。没有该能力或中继未升级时，新版客户端可看历史，不能宣称取得控制权。
+- POST `/api/v1/devices/{id}/sessions/{sid}/control`，外层严格为 `{envelope}`。本人已上线设备才可入队，禁止 `new`，拒绝明文和未开启 E2EE 的设备。缺少信封或未启用加密返回 409 `pairing_required`，非法请求返回 400，离线返回 409 `device_offline`。202 只表示入队，返回 `{command_id,session_id}`。新 kind 为 `session.control`，poll 和 ack 外层不变。通过 GET `/api/v1/devices/{id}/commands/{cid}` 查原回执。超时不重放写操作。仅控制协商和心跳使用新 kind，按设备在下一次协商时清理超过一天的此类指令，不缩短实际任务和审批的回执保留时间。
+- 解密后，`control` 对象含 `device_id,session_id,kind,client,epoch`，其中 client 是每个浏览端私有的随机值，epoch 为控制代次，首次加入可为空。需与外层设备、会话及动作一致。协商还包括 `action` 及可选 `request_id`。join 只在初次加入时取得空闲会话，status 查看，renew 续约，request 提出接管，allow 和 deny 按申请号决策，recover 在失联后显式接管。过期或旧代次不能继续写。只在密文回执中返回状态、显示用别名、截止时间、申请号和本端代次。私有凭据不会出现在回执、广播、URL 或日志。
+- 已有会话的 `chat.send`、`approval.respond`、`chat.stop`、`workspace.draft_pr` 在原有密文正文中附带相同的 control 绑定。由本机在执行时核验。新会话仍按真实 session_id 回执导航。协商不启动模型，不改变活动会话。仅当前配对密钥可解密，撤销沿用 §6.4 换钥。
+- `control_changed` 是可丢失的加密刷新提示。重连按现有 after_seq 补读持久事件并重新查询控制状态。最终写权限由设备裁决，缓存不能授权。
+
 ## 5. 数据模型（migration 草案）
 
 > 实现注记（0030_device.sql）：主键/外键实际采用 TEXT（`domain.NewID()` hex），对齐现有 `users(id)` 类型；FK 均 `ON DELETE CASCADE`；`devices.pubkey` 允许空串占位（token 颁发时建行，pubkey 待 register 才到）。M3 relay 阶段 wire 上的 `meta`/`payload` 为明文 JSON，原样字节存入 `device_sessions.meta` / `device_events.envelope` / `device_commands.envelope,result`（bytea），服务端不解析；M5 E2EE 上线后这些列直接改存密文，表结构不变。下方 SQL 为逻辑模型。

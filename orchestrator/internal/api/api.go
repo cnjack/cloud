@@ -475,6 +475,7 @@ func (s *Server) Handler() http.Handler {
 	// 404 as a transient routing failure and retrying a destructive request.
 	mux.Handle("DELETE /api/v1/devices/{id}/sessions/{sid}", s.authed(s.handleRejectDeviceSessionDelete))
 	mux.Handle("POST /api/v1/devices/{id}/workspace/browse", s.authed(s.handleDeviceBrowseWorkspace))
+	mux.Handle("POST /api/v1/devices/{id}/sessions/{sid}/control", s.authed(s.handleDeviceSessionControl))
 	mux.Handle("POST /api/v1/devices/{id}/sessions/{sid}/changes", s.authed(s.handleDeviceSessionChanges))
 	mux.Handle("POST /api/v1/devices/{id}/sessions/{sid}/draft-pr/preview", s.authed(s.handleDeviceSessionDraftPreview))
 	mux.Handle("POST /api/v1/devices/{id}/sessions/{sid}/draft-pr", s.authed(s.handleDeviceSessionDraftPR))
