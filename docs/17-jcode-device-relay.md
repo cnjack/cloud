@@ -133,6 +133,8 @@ users ──< devices ──< device_sessions ──< device_events (seq 只追�
 
 ### 4.5 会话控制 v1
 
+- 加密的控制状态回执可以包含设备采样时间 `server_time`，单位为 Unix 毫秒，与 `expires_at`、`request_until` 使用同一时钟。接收端用剩余时长换算到本机请求发起时间，避免时钟偏差和中继延迟延长控制权。旧回执没有该字段时继续按绝对时间处理。主机仍在每次写入前验证实际租期。
+
 - 设备在加密的 capabilities 声明 `session_control: 1`。跨端控制只适用于开启 E2EE 的配对设备和已有会话。旧版客户端在未托管任务沿用旧路径。没有该能力或中继未升级时，新版客户端可看历史，不能宣称取得控制权。
 - POST `/api/v1/devices/{id}/sessions/{sid}/control`，外层严格为 `{envelope}`。本人已上线设备才可入队，禁止 `new`，拒绝明文和未开启 E2EE 的设备。缺少信封或未启用加密返回 409 `pairing_required`，非法请求返回 400，离线返回 409 `device_offline`。202 只表示入队，返回 `{command_id,session_id}`。新 kind 为 `session.control`，poll 和 ack 外层不变。通过 GET `/api/v1/devices/{id}/commands/{cid}` 查原回执。超时不重放写操作。仅控制协商和心跳使用新 kind，按设备在下一次协商时清理超过一天的此类指令，不缩短实际任务和审批的回执保留时间。
 - 解密后，`control` 对象含 `device_id,session_id,kind,client,epoch`，其中 client 是每个浏览端私有的随机值，epoch 为控制代次，首次加入可为空。需与外层设备、会话及动作一致。协商还包括 `action` 及可选 `request_id`。join 只在初次加入时取得空闲会话，status 查看，renew 续约，request 提出接管，allow 和 deny 按申请号决策，recover 在失联后显式接管。过期或旧代次不能继续写。只在密文回执中返回状态、显示用别名、截止时间、申请号和本端代次。私有凭据不会出现在回执、广播、URL 或日志。
