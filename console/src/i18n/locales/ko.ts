@@ -1045,6 +1045,26 @@ export default {
   },
 
   device: {
+    handoff: {
+      title: '세션 제어',
+      you: '여기서 제어 중',
+      progress: '최근 진행',
+      loading: '제어권 확인 중…',
+      unsupported: '호스트 업데이트가 필요합니다. 보기만 가능합니다.',
+      unavailable: '제어권을 확인할 수 없습니다. 보기만 가능합니다.',
+      observer: '다른 창에서 제어 중입니다. 보기만 가능합니다.',
+      waiting: '승인을 기다리는 동안 계속 볼 수 있습니다.',
+      denied: '요청이 거절되었습니다. 계속 볼 수 있습니다.',
+      occupied: '다른 창에서 이미 제어권을 요청했습니다.',
+      expired: '제어 중인 창이 오프라인입니다. 제어권을 가져와 계속하세요.',
+      pending: '{name}에서 이 세션의 제어권을 요청했습니다.',
+      request: '제어 요청',
+      deny: '거절',
+      allow: '허용',
+      recover: '제어권 가져오기',
+      join: '새로 고침',
+      gap: '일부 출력이 누락되었습니다. 저장된 기록을 확인하는 중입니다.',
+    },
     compose: {
       project: '작업 디렉터리',
       model: '모델',

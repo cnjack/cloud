@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
 vi.mock('@jcloud/device-ui', async (original) => ({
   ...await original<typeof import('@jcloud/device-ui')>(),
   useDevices: () => state.devices,
+  useSessionControl: () => ({ writable: false }),
   useDeviceSessions: () => { state.sessions(); return { data: [{ session_id: 's1', status: 'idle', meta: { title: 'Encrypted title' } }] }; },
   useDeviceSessionStream: () => { state.stream(); return { state: { events: [], finalizedText: [], streamingText: '', agentRunning: false }, online: false, phase: 'connected' }; },
   useDeviceComposer: () => { state.composer(); return { host: {}, runtime: {} }; },
@@ -82,7 +83,8 @@ describe('Device workspace routing and privacy', () => {
     expect(screen.getByRole('heading', { name: 'Encrypted title' })).toBeTruthy();
     expect(screen.getByText('Private history')).toBeTruthy();
     expect(screen.getByTestId('offline-banner')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Send message' }).closest('fieldset')?.disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Send message' })).toBeNull();
+    expect(screen.getByTestId('session-composer').dataset.deviceObserver).toBe('true');
   });
 
   it('fails visibly with a retry instead of showing an empty device list on errors', () => {

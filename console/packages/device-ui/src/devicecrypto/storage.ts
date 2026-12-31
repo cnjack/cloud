@@ -8,6 +8,8 @@
  * the same interfaces.
  */
 
+import type { DeviceEnvelope } from './envelope';
+
 export interface StoredCek {
   /** Raw 32-byte CEK. */
   cek: Uint8Array;
@@ -16,6 +18,7 @@ export interface StoredCek {
   pairingId?: string;
   /** Kept so a later desktop rekey wrap can be opened without re-pairing. */
   privateKeyJwk?: JsonWebKey;
+  history?: DeviceEnvelope;
 }
 
 export interface CekStore {
@@ -145,6 +148,7 @@ interface StoredCekRecord {
   keyGen: number;
   pairingId?: string;
   privateKeyJwk?: JsonWebKey;
+  history?: DeviceEnvelope;
 }
 
 /**
@@ -167,6 +171,7 @@ export function createIdbCekStore(): CekStore {
         keyGen: rec.keyGen,
         pairingId: rec.pairingId,
         privateKeyJwk: rec.privateKeyJwk,
+        history: rec.history,
       } : null;
     },
     put: async (deviceId, cek) => {
@@ -175,6 +180,7 @@ export function createIdbCekStore(): CekStore {
         keyGen: cek.keyGen,
         pairingId: cek.pairingId,
         privateKeyJwk: cek.privateKeyJwk,
+        history: cek.history,
       };
       await idbPut(CEK_STORE, deviceId, rec);
       bump(deviceId);

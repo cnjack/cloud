@@ -51,6 +51,8 @@ export function useDeviceSessionStream(deviceId: string, sessionId: string | und
   const [phase, setPhase] = useState<DeviceStreamPhase>('connecting');
   /** Online edge from device.status frames; undefined until the first frame. */
   const [online, setOnline] = useState<boolean | undefined>(undefined);
+  const [controlRevision, invalidate] = useReducer((n: number) => n + 1, 0);
+  const [gap, setGap] = useState(false);
   const [nonce, setNonce] = useState(0);
   const handleRef = useRef<DeviceStreamHandle | null>(null);
   // Mirror lastSeq into a ref so SSE callbacks (stable closures) can gap-fill.
@@ -62,15 +64,28 @@ export function useDeviceSessionStream(deviceId: string, sessionId: string | und
     let cancelled = false;
     let handle: DeviceStreamHandle | null = null;
 
+    setGap(false);
+    lastSeqRef.current = 0;
     dispatch({ kind: 'reset' });
     setPhase('connecting');
 
     const refill = async (afterSeq: number) => {
       try {
-        const events = await api.listSessionEvents(deviceId, sessionId, afterSeq);
-        if (!cancelled && events.length) dispatch({ kind: 'events', events });
+        let cursor = afterSeq;
+        while (!cancelled) {
+          const events = await api.listSessionEvents(deviceId, sessionId, cursor, 200);
+          if (cancelled || events.length === 0) break;
+          const tail = events[events.length - 1]!.seq;
+          if (tail <= cursor) { setGap(true); break; }
+          for (const event of events) {
+            if (event.kind === 'replay_gap' || hasSeqGap(cursor, event.seq)) setGap(true);
+            cursor = Math.max(cursor, event.seq);
+          }
+          dispatch({ kind: 'events', events });
+          if (events.length < 200) break;
+        }
       } catch {
-        // Non-fatal: the next SSE frame's seq gap triggers another refill.
+        if (!cancelled) setGap(true);
       }
     };
 
@@ -84,6 +99,7 @@ export function useDeviceSessionStream(deviceId: string, sessionId: string | und
         onOpen: () => {
           if (cancelled) return;
           setPhase('live');
+          invalidate();
           // The stream has no resume cursor — close any gap from the downtime.
           refill(lastSeqRef.current);
         },
@@ -104,6 +120,7 @@ export function useDeviceSessionStream(deviceId: string, sessionId: string | und
             return;
           }
           if (frame.event === 'session.delta' && frame.data.session_id === sessionId) {
+            if (frame.data.kind === 'control_changed') { invalidate(); return; }
             dispatch({ kind: 'delta', deltaKind: frame.data.kind, payload: frame.data.payload });
           }
         },
@@ -128,6 +145,7 @@ export function useDeviceSessionStream(deviceId: string, sessionId: string | und
 
   return {
     state: wrap.state,
+    controlRevision, gap,
     online,
     phase,
     reconnect,

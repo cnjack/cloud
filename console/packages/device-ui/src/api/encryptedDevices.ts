@@ -16,6 +16,8 @@
  * visible state for that, and the envelope shape simply renders as an
  * untitled/empty payload until pairing completes.
  */
+import { advancePairing, historicalKey } from '../devicecrypto/generation';
+import { DeviceControl } from './deviceControl';
 import { decryptJson, encryptJson, isEnvelope } from '../devicecrypto/envelope';
 import type { DeviceCrypto } from '../devicecrypto/provider';
 import type { BrowseFoldersResult, DeviceDraftPRResult, DeviceWorkspaceChanges, Device, DeviceApi, DeviceSession, DeviceSessionEvent, DeviceStreamFrame } from './devices';
@@ -29,8 +31,30 @@ export function withDeviceCrypto(api: DeviceApi, crypto: DeviceCrypto): DeviceAp
     return (await decryptJson(key, value)) as T;
   }
 
+  // Preserve earlier history only on clients already entitled to that
+  // generation. A fresh pairing never receives a previous generation.
+  const history = new Map<string, { version: number; key: Promise<CryptoKey | null> }>();
+  async function readStored<T>(device: string, value: T): Promise<T | null> {
+    if (!isEnvelope(value)) return value;
+    const generation = await crypto.getKeyGen(device);
+    if (generation === null || generation <= value.key_gen) return open(device, value);
+    const slot = JSON.stringify([device, value.key_gen]);
+    const version = crypto.store.version(device);
+    let hit = history.get(slot);
+    if (!hit || hit.version !== version) {
+      const target = value.key_gen;
+      const key = crypto.store.get(device).then(s => s && historicalKey(s, target));
+      history.set(slot, hit = { version, key });
+    }
+    const key = await hit.key;
+    if (!key || crypto.store.version(device) !== version) return null;
+    return await decryptJson(key, value) as T;
+  }
+
+  const control = api.enqueueSessionEnvelope ? new DeviceControl(api, crypto) : undefined;
   return {
     ...api,
+    control,
 
     prepareWorkspaceDraftPR: async (deviceId, sessionId) => {
       const key = await crypto.getKey(deviceId);
@@ -45,6 +69,12 @@ export function withDeviceCrypto(api: DeviceApi, crypto: DeviceCrypto): DeviceAp
       return changes;
     },
     createWorkspaceDraftPR: async (deviceId, sessionId, request) => {
+      if (control) {
+        const cmd = await control.command(deviceId, sessionId, 'workspace.draft_pr', { ...request, session_id: sessionId });
+        const delivery = cmd.result as DeviceDraftPRResult;
+        if (!delivery?.url?.startsWith('https://') || !delivery.branch) throw new Error('Delivery could not be confirmed. Inspect the original branch.');
+        return delivery;
+      }
       const key = await crypto.getKey(deviceId);
       if (!key) throw new Error('Pair this browser with the device before creating a draft pull request');
       const envelope = await encryptJson(key, (await crypto.getKeyGen(deviceId)) ?? 1, { ...request, session_id: sessionId });
@@ -83,9 +113,27 @@ export function withDeviceCrypto(api: DeviceApi, crypto: DeviceCrypto): DeviceAp
       // the user to pair this browser with the device again.
       return Promise.all(
         devices.map(async (d) => {
+          // Refresh the authorized pairing before the capability probe.
+          // A rotation is not a credential failure, and can land before the
+          // host has republished the session index.
+          const generation = await crypto.getKeyGen(d.id);
+          if (generation != null && d.key_gen && generation < d.key_gen) {
+            const stored = await crypto.store.get(d.id);
+            if (!stored?.pairingId) {
+              await crypto.store.delete(d.id);
+              return d;
+            }
+            const state = await api.getPairing(d.id, stored.pairingId);
+            if (state.status !== 'approved') {
+              await crypto.store.delete(d.id);
+              return d;
+            }
+            if (state.key_gen > stored.keyGen) await advancePairing(crypto.store, d.id, stored, state);
+          }
           if (!isEnvelope(d.capabilities)) return d;
           try {
-            return { ...d, capabilities: await open<Device['capabilities']>(d.id, d.capabilities) };
+            const capabilities = await readStored<Device['capabilities']>(d.id, d.capabilities);
+            return { ...d, capabilities: capabilities ?? undefined };
           } catch {
             await crypto.store.delete(d.id);
             return d;
@@ -99,7 +147,7 @@ export function withDeviceCrypto(api: DeviceApi, crypto: DeviceCrypto): DeviceAp
       return Promise.all(
         sessions.map(async (s): Promise<DeviceSession> => {
           if (!isEnvelope(s.meta)) return s;
-          return { ...s, meta: await open<DeviceSession['meta']>(deviceId, s.meta) };
+          return { ...s, meta: await readStored<DeviceSession['meta']>(deviceId, s.meta) };
         }),
       );
     },
@@ -115,12 +163,16 @@ export function withDeviceCrypto(api: DeviceApi, crypto: DeviceCrypto): DeviceAp
       return Promise.all(
         events.map(async (e): Promise<DeviceSessionEvent> => {
           if (!isEnvelope(e.payload)) return e;
-          return { ...e, payload: await open<DeviceSessionEvent['payload']>(deviceId, e.payload) };
+          const payload = await readStored<DeviceSessionEvent['payload']>(deviceId, e.payload);
+          return payload ? { ...e, payload } : { ...e, kind: 'replay_gap', payload: {} };
         }),
       );
     },
 
     sendMessage: async (deviceId, sessionId, text, mode, extras) => {
+      if (control && sessionId !== 'new') {
+        return (await control.command(deviceId, sessionId, 'chat.send', { text, channel: 'console', ...extras, mode })).accepted;
+      }
       const key = await crypto.getKey(deviceId);
       // No CEK: the plaintext gray-rollout path cannot carry the M12 compose
       // extras (the orchestrator validates the plaintext body strictly), so
@@ -139,6 +191,7 @@ export function withDeviceCrypto(api: DeviceApi, crypto: DeviceCrypto): DeviceAp
     },
 
     stopSession: async (deviceId, sessionId) => {
+      if (control) { await control.command(deviceId, sessionId, 'chat.stop', {}); return; }
       const key = await crypto.getKey(deviceId);
       if (!key) return api.stopSession(deviceId, sessionId);
       const keyGen = (await crypto.getKeyGen(deviceId)) ?? 1;
@@ -147,6 +200,10 @@ export function withDeviceCrypto(api: DeviceApi, crypto: DeviceCrypto): DeviceAp
     },
 
     respondApproval: async (deviceId, sessionId, approvalId, decision) => {
+      if (control) {
+        await control.command(deviceId, sessionId, 'approval.respond', { approval_id: approvalId, decision });
+        return;
+      }
       const key = await crypto.getKey(deviceId);
       if (!key) return api.respondApproval(deviceId, sessionId, approvalId, decision);
       const keyGen = (await crypto.getKeyGen(deviceId)) ?? 1;

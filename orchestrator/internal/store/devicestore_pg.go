@@ -337,8 +337,13 @@ func (s *PGStore) MaxDeviceEventSeq(ctx context.Context, deviceID, sessionID str
 const deviceCommandCols = `id, device_id, kind, session_id, envelope, status, result, created_at, acked_at`
 
 func (s *PGStore) CreateDeviceCommand(ctx context.Context, c *domain.DeviceCommand) error {
-	_, err := s.pool.Exec(ctx,
-		`INSERT INTO device_commands (`+deviceCommandCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+	// Control negotiation is ephemeral. Bound recurring heartbeats without
+	// changing the retention of chat, delivery or approval receipts.
+	stmt := `INSERT INTO device_commands (` + deviceCommandCols + `) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`
+	if c.Kind == domain.DeviceCmdSessionControl {
+		stmt = `WITH expired AS (DELETE FROM device_commands WHERE device_id=$2 AND kind=$3 AND created_at < $8::timestamptz - INTERVAL '24 hours') ` + stmt
+	}
+	_, err := s.pool.Exec(ctx, stmt,
 		c.ID, c.DeviceID, c.Kind, c.SessionID, c.Envelope, c.Status, c.Result, c.CreatedAt, c.AckedAt)
 	if err != nil {
 		return fmt.Errorf("insert device command: %w", err)

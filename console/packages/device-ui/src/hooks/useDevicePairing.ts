@@ -18,6 +18,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useDeviceApi, useDeviceCrypto } from '../api/DeviceApiProvider';
 import { dqk } from '../api/deviceQueries';
 import type { DeviceApi } from '../api/devices';
+import { advancePairing } from '../devicecrypto/generation';
 import { generatePairingKeys, importPairingPrivateKey, unwrapCek } from '../devicecrypto/pairing';
 import { sharedPairingSessions } from '../devicecrypto/provider';
 import type { DeviceCrypto } from '../devicecrypto/provider';
@@ -102,12 +103,7 @@ export function useDevicePairing(deviceId: string, deps: DevicePairingDeps = {})
               await crypto.store.delete(deviceId);
             } else if (state.status === 'approved') {
               if (state.key_gen > stored.keyGen) {
-                if (!state.wrap || !stored.privateKeyJwk) {
-                  throw new Error('pairing was rekeyed but this client cannot open the new key — pair again');
-                }
-                const privateKey = await importPairingPrivateKey(stored.privateKeyJwk);
-                const { cek, keyGen } = await unwrapCek(privateKey, state.wrap);
-                await crypto.store.put(deviceId, { ...stored, cek, keyGen });
+                await advancePairing(crypto.store, deviceId, stored, state);
                 qc.invalidateQueries({ queryKey: dqk.deviceSessions(deviceId) });
                 qc.invalidateQueries({ queryKey: dqk.devices });
               }

@@ -9,7 +9,7 @@ vi.mock('@jcloud/device-ui', async (original) => ({ ...await original<typeof imp
 const device = { id: 'd1', name: 'Work Mac', online: true, capabilities: { workspace_actions: ['changes', 'draft_pr'] } };
 const session = { session_id: 's1', status: 'idle', updated_at: '', meta: { project: '/repo', model: 'model-a' } };
 function show(online = true, supported = true) {
-  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter><DeviceSessionInspector device={supported ? device : { ...device, capabilities: {} }} session={session} online={online} /></MemoryRouter></QueryClientProvider>);
+  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter><DeviceSessionInspector device={supported ? device : { ...device, capabilities: {} }} session={session} online={online} writable={online} /></MemoryRouter></QueryClientProvider>);
 }
 beforeEach(() => {
   state.prepare.mockReset().mockImplementation(() => state.inspect());

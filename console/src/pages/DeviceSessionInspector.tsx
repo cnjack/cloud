@@ -9,7 +9,7 @@ import { ErrorBlock, LoadingBlock } from '../components/States';
 import styles from './DeviceSessionInspector.module.css';
 
 // This component is mounted only inside DevicePairingGate, after session lookup.
-export function DeviceSessionInspector({ device, session, online }: { device: Device; session: DeviceSession; online: boolean }) {
+export function DeviceSessionInspector({ device, session, online, writable }: { device: Device; session: DeviceSession; online: boolean; writable: boolean }) {
   const { t } = useTranslation();
   const api = useDeviceApi();
   const [tab, setTab] = useState<'changes' | 'details'>('changes');
@@ -49,7 +49,7 @@ export function DeviceSessionInspector({ device, session, online }: { device: De
           <div className={styles.files}>{files.map((file) => <button key={file.path} className={styles.file} onClick={() => setSelected(file)}><span className={styles.path}>{file.path}</span><span className={styles.count}><b>+{file.additions}</b> −{file.deletions}</span></button>)}</div>
           {files.length === 0 && <p className={styles.notice}>{t('cloudRemoteInspector.clean')}</p>}
           {changes.data.truncated && <p className={styles.notice} role="status">{t('cloudRemoteInspector.truncated')}</p>}
-          <Button variant="secondary" size="sm" disabled={!online || !deliverySupported} onClick={() => { setReviewOpen(true); prepare.reset(); prepare.mutate(); setPaths([]); setTitle(session.meta?.title || ''); setBody(''); deliver.reset(); }}>{t('cloudRemoteInspector.createDraft')}</Button>
+          <Button variant="secondary" size="sm" disabled={!writable || !online || !deliverySupported} onClick={() => { setReviewOpen(true); prepare.reset(); prepare.mutate(); setPaths([]); setTitle(session.meta?.title || ''); setBody(''); deliver.reset(); }}>{t('cloudRemoteInspector.createDraft')}</Button>
           {!deliverySupported && <p className={styles.caption}>{t('cloudRemoteInspector.deliveryUpgrade')} <Link to="/devices/guide">{t('cloudRemoteInspector.setup')}</Link></p>}
           <p className={styles.caption}>{t('cloudRemoteInspector.updated', { time: new Date(changes.dataUpdatedAt).toLocaleTimeString() })}</p>
         </>}
@@ -67,7 +67,7 @@ export function DeviceSessionInspector({ device, session, online }: { device: De
     </section>}
     <Modal open={reviewOpen} onClose={() => { if (!deliver.isPending) setReviewOpen(false); }} title={t('cloudRemoteInspector.createDraft')} size="wide" footer={<>
       <Button variant="secondary" disabled={deliver.isPending} onClick={() => setReviewOpen(false)}>{t('cloudRemoteInspector.close')}</Button>
-      {!deliver.isSuccess && <Button disabled={!online || !review || review.truncated || !review.revision || prepare.isPending || deliver.isPending || !title.trim() || paths.length === 0} onClick={() => deliver.mutate()}>{deliver.isPending ? t('cloudRemoteInspector.delivering') : t('cloudRemoteInspector.publishDraft')}</Button>}
+      {!deliver.isSuccess && <Button disabled={!writable || !online || !review || review.truncated || !review.revision || prepare.isPending || deliver.isPending || !title.trim() || paths.length === 0} onClick={() => deliver.mutate()}>{deliver.isPending ? t('cloudRemoteInspector.delivering') : t('cloudRemoteInspector.publishDraft')}</Button>}
     </>}>
       {prepare.isPending ? <LoadingBlock /> : prepare.isError ? <ErrorBlock error={prepare.error} onRetry={() => prepare.mutate()} /> : deliver.isSuccess ? <div className={styles.deliverySuccess}><p>{t('cloudRemoteInspector.delivered')}</p><a href={deliver.data.url} target="_blank" rel="noreferrer">{t('cloudRemoteInspector.openPR')}</a><code>{deliver.data.branch}</code></div> : <div className={styles.deliveryForm}>
         <p>{t('cloudRemoteInspector.deliveryExplanation')}</p>

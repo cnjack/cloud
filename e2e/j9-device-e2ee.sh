@@ -21,7 +21,7 @@
 #          runs to idle (the device decrypted the command and relayed it)
 #   J9-S5  server-side zero plaintext: psql over device_events/device_sessions
 #          for the session shows only envelopes ({"enc":"aes-256-gcm",...}) —
-#          neither the mockllm fragment "HELLO_FROM_JCODE" nor the user
+#          neither the mockllm fragment "JCODE_TASK_" nor the user
 #          message marker appears anywhere at rest
 #   J9-S6  client decrypt replay: GET events returns envelopes; node decrypts
 #          user_message (marker text, data.source="console") and agent_message
@@ -52,7 +52,7 @@ J9_SESSION_TOKEN="e2e-device-e2ee-session-token"
 # Unique plaintext markers that must NEVER appear at rest (J9-S5/S7) and must
 # survive the encrypt->relay->decrypt round trip (J9-S6).
 J9_MARKER="J9-E2EE-MARKER-9f4b2c"
-J9_MOCK_FRAGMENT="HELLO_FROM_JCODE"
+J9_MOCK_FRAGMENT="JCODE_TASK_"
 
 # Run-scoped state (also used by j9_cleanup from e2e.sh's teardown trap).
 J9_HOME=""; J9_WS=""; J9_WEB_PID=""; J9_MOCK_PF_PID=""; J9_DEVICE_ID=""
@@ -110,6 +110,56 @@ j9_new_pairing() {
   printf '%s' "$(http_body "$resp")" | jq -r '.pairing_id // empty'
 }
 
+# Current devices cap remote sessions at auto even when the local profile
+# defaults to full access. Only approve the exact mock write in this temp task.
+j9_approve_mock_write() {
+  local sid="$1" api="http://127.0.0.1:$J9_WEB_PORT/api" aid reply
+  curl -fsS "$api/tasks" | jq -e --arg sid "$sid" --arg dir "$J9_WS" \
+    'any(.[]; .uuid==$sid and .project==$dir)' >/dev/null || return 1
+  aid="$(curl -fsS "$api/approval/pending?task_id=$sid" | jq -er --arg marker "$J9_MARKER" '
+    .[] | select(.tool_name=="write") | (.tool_args|fromjson) as $args |
+    select(($args.file_path|test("^JCODE_TASK_[a-f0-9]{12}[.]txt$")) and ($args.content|contains($marker))) | .id' )" || return 1
+  jq -n --arg id "$aid" '{approval_id:$id,decision:"approve"}' >"$J9_HOME/permit.json"
+  node "$J9_NODE_CLIENT" seal "$J9_HOME/cek.json" "$J9_HOME/permit.json" \
+    >"$J9_HOME/permit.sealed" 2>>"$J9_HOME/node.log" || return 1
+  reply="$(j9_post_code "/api/v1/devices/$J9_DEVICE_ID/sessions/$sid/approval" \
+    "$(jq -c '{envelope:.}' "$J9_HOME/permit.sealed")")"
+  assert_eq J9-S4 "paired client approves only the test file" "202" "$(http_code "$reply")"
+}
+
+# The relay knows only the device/session route. Check both the stored
+# negotiation and its acknowledgement before decrypting the private state.
+j9_session_control() {
+  local sid="$1" who response cid status payload stored view
+  who="$(node -p 'require("node:crypto").randomBytes(32).toString("hex")')"
+  jq -n --arg actor "$who" --arg device "$J9_DEVICE_ID" --arg sid "$sid" \
+    '{control:{device_id:$device,session_id:$sid,kind:"session.control",client:$actor,epoch:""},action:"join"}' \
+    >"$J9_HOME/control.json"
+  node "$J9_NODE_CLIENT" seal "$J9_HOME/cek.json" "$J9_HOME/control.json" >"$J9_HOME/control.sealed" 2>>"$J9_HOME/node.log" || return 1
+  response="$(j9_post_code "/api/v1/devices/$J9_DEVICE_ID/sessions/$sid/control" \
+    "$(jq -c '{envelope:.}' "$J9_HOME/control.sealed")")"
+  assert_eq J9-S10 "sealed control command accepted" "202" "$(http_code "$response")"
+  cid="$(http_body "$response" | jq -r '.command_id // empty')"
+  if ! [[ "$cid" =~ ^[a-zA-Z0-9_-]+$ ]]; then fail J9-S10 "no control command receipt"; return 1; fi
+  for _ in $(seq 1 30); do
+    response="$(j9_get_code "/api/v1/devices/$J9_DEVICE_ID/commands/$cid")"
+    status="$(http_body "$response" | jq -r '.status // empty')"
+    if [ "$status" = "acked" ] || [ "$status" = "failed" ]; then break; fi
+    sleep 1
+  done
+  assert_eq J9-S10 "device confirms the original command" "acked" "$status"
+  stored="$(j9_psql "SELECT count(*) FROM device_commands WHERE id='$cid' AND kind='session.control'
+    AND convert_from(envelope,'UTF8')::jsonb->>'enc'='aes-256-gcm'
+    AND convert_from(result,'UTF8')::jsonb->>'enc'='aes-256-gcm'
+    AND position('$who' in convert_from(envelope,'UTF8'))=0
+    AND position('epoch' in convert_from(result,'UTF8'))=0")"
+  assert_eq J9-S10 "command and receipt sealed in Postgres" "1" "$stored"
+  http_body "$response" | jq '.result' >"$J9_HOME/control-ack.sealed"
+  payload="$(node "$J9_NODE_CLIENT" open "$J9_HOME/cek.json" "$J9_HOME/control-ack.sealed" 2>>"$J9_HOME/node.log")"
+  view="$(printf '%s' "$payload" | jq -r --arg sid "$sid" --arg who "$who" '(.session_id==$sid and .state=="controller" and (.epoch|length)>0 and (tostring|contains($who)|not))')"
+  assert_eq J9-S10 "only the session owner receives a valid grant and no private client value" "true" "$view"
+}
+
 j9_run() {
   section "J9 · device relay E2E encryption (docs/17 §6 — M5, real jcode web + mockllm + WebCrypto client)"
 
@@ -123,6 +173,9 @@ j9_run() {
   fi
 
   # --- setup: seed, port-forward mockllm, temp HOME, real login -------------
+  # HOME alone cannot isolate a developer's system keychain. Keep credentials
+  # inside the disposable J9 profile, even on an interactive developer machine.
+  local -x JCODE_CLOUD_SECRET_BACKEND=file JCODE_NO_BROWSER=1
   j9_cleanup
   if ! j9_seed_session; then
     fail J9-S1 "could not seed the e2e-e2ee-tester user/session into Postgres"
@@ -204,6 +257,7 @@ JSON
     sleep 1
   done
   if [ "$login_rc" != "0" ]; then
+    if [ -z "$login_rc" ]; then kill "$login_pid" 2>/dev/null || true; wait "$login_pid" 2>/dev/null || true; fi
     fail J9-S1 "jcode login did not exit 0 (rc=$login_rc)"
     return 1
   fi
@@ -244,8 +298,10 @@ JSON
     return 1
   fi
   # The connector generated+persisted the CEK at startup (E2EE default on).
-  local cek_present
-  cek_present="$(jq -r 'has("cek") and (.cek|length > 0)' "$J9_HOME/.jcode/cloud.json" 2>/dev/null)"
+  local cek_present secret_file="$J9_HOME/.jcode/cloud.secrets.json"
+  # Older devices stored the CEK alongside the metadata.
+  [ -f "$secret_file" ] || secret_file="$J9_HOME/.jcode/cloud.json"
+  cek_present="$(jq -r 'has("cek") and (.cek|length > 0)' "$secret_file" 2>/dev/null)"
   assert_eq J9-S1 "connector lazily generated the account CEK at startup" "true" "$cek_present"
 
   # --- J9-S1: pairing request ------------------------------------------------
@@ -299,7 +355,7 @@ JSON
   assert_nonempty J9-S4 "202 carries a command_id" \
     "$(printf '%s' "$(http_body "$resp")" | jq -r '.command_id // empty')"
 
-  local sid="" sstatus="" sbody
+  local sid="" sstatus="" sbody approved=""
   for i in $(seq 1 90); do
     sbody="$(http_body "$(j9_get_code "/api/v1/devices/$J9_DEVICE_ID/sessions")")"
     sid="$(printf '%s' "$sbody" | jq -r '.sessions[0].session_id // empty' 2>/dev/null)"
@@ -307,6 +363,7 @@ JSON
       sstatus="$(printf '%s' "$sbody" | jq -r --arg s "$sid" \
         '.sessions[] | select(.session_id==$s) | .status' 2>/dev/null)"
       [ "$sstatus" = "idle" ] && break
+      if [ -z "$approved" ] && j9_approve_mock_write "$sid"; then approved=yes; fi
     fi
     sleep 1
   done
@@ -422,6 +479,7 @@ EOF
       | jq -r '.status // empty')"
     assert_eq J9-S8 "denied pairing reads status=denied" "denied" "$deny_status"
   fi
+  j9_session_control "$sid"
 }
 
 # Standalone execution.

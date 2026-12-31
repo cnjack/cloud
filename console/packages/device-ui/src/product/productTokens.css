@@ -184,3 +184,26 @@
     right: 0;
   }
 }
+
+.device-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--fs-caption);
+  color: var(--color-text-muted);
+}
+.device-control span { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.device-control small { display: block; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.device-control strong { color: var(--color-text); }
+.device-control button {
+  background: var(--color-panel);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+  cursor: pointer;
+}
+.device-control button:disabled { opacity: 0.6; cursor: wait; }
+[data-device-observer] .jcode-approval-card__actions { display: none; }

@@ -4,6 +4,8 @@ import { Link, useParams } from 'react-router-dom';
 import { RuntimeProvider, Thread } from 'jcode-ui';
 import { ChatInput } from 'jcode-ui/product';
 import {
+  DeviceControlBar,
+  useSessionControl,
   DevicePairingCard,
   DevicePairingGate,
   resolveOnline,
@@ -54,8 +56,9 @@ function DeviceSessionContent({ device, session }: { device: Device; session: De
   const { t } = useTranslation();
   const deviceId = device.id;
   const sessionId = session.session_id;
-  const { state, online: streamOnline, phase, reconnect } = useDeviceSessionStream(deviceId, sessionId);
+  const { state, online: streamOnline, phase, reconnect, controlRevision, gap } = useDeviceSessionStream(deviceId, sessionId);
   const online = resolveOnline(streamOnline, device?.online);
+  const access = useSessionControl(device, sessionId, online, controlRevision);
   const title = session?.meta?.title || t('device.welcome.untitled');
 
   const emptyTimeline =
@@ -84,11 +87,12 @@ function DeviceSessionContent({ device, session }: { device: Device; session: De
             {device && (
               <p className={styles.subline}>
                 {device.name}
-                {session?.meta?.project && <span className={styles.mono}> · {session.meta.project}</span>}
+                {!access.view?.directory && session?.meta?.project && <span className={styles.mono}> · {session.meta.project}</span>}
               </p>
             )}
           </div>
         </header>
+        {online && <DeviceControlBar access={access} gap={gap} reconnect={reconnect} last={state.events[state.events.length - 1]?.ts ?? session?.last_activity_at} />}
 
         {!online && (
           <div className={styles.banner} role="alert" data-testid="offline-banner">
@@ -112,7 +116,7 @@ function DeviceSessionContent({ device, session }: { device: Device; session: De
           {/* M14: stock jcode Thread (markdown/mermaid/approvals included) +
               product composer. The Thread owns scroll-follow. */}
           <div className={styles.contentGrid}>
-          <div className={`${styles.conversation} jcode-product`} data-testid="session-composer">
+          <div className={`${styles.conversation} jcode-product`} data-testid="session-composer" data-device-observer={!access.writable || undefined}>
             <RuntimeProvider runtime={runtime}>
               <Thread
                 className={styles.timeline}
@@ -122,10 +126,10 @@ function DeviceSessionContent({ device, session }: { device: Device; session: De
                 overscanBottom={24}
               />
               <DeviceModelNotice device={device} />
-              <fieldset className={styles.composerFieldset} disabled={!online}><ChatInput host={host} /></fieldset>
+              <fieldset className={styles.composerFieldset} disabled={!access.writable}>{access.writable && <ChatInput host={host} />}</fieldset>
             </RuntimeProvider>
           </div>
-          <DeviceSessionInspector key={`${deviceId}:${sessionId}`} device={device} session={session} online={online} />
+          <DeviceSessionInspector key={`${deviceId}:${sessionId}`} device={device} session={session} online={online} writable={access.writable} />
           </div>
 
       </div>

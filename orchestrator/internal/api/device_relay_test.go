@@ -945,3 +945,34 @@ func TestClientSessionDraftPRRequiresOpaquePayload(t *testing.T) {
 		t.Fatal("opaque payload was replaced")
 	}
 }
+
+func TestSessionControlOnlyRoutesEncryptedNegotiation(t *testing.T) {
+	fx := setupDevice(t)
+	token, id, owner := onlineDevice(t, fx)
+	root := fx.ts.URL + "/api/v1/devices/" + id + "/sessions/"
+	env := map[string]any{"enc": "aes-256-gcm", "key_gen": 1, "nonce": "encrypted", "ct": "opaque-value"}
+	req := map[string]any{"envelope": env}
+	check := func(sid string, body any, code int) {
+		t.Helper()
+		resp := do(t, http.MethodPost, root+sid+"/control", owner, body)
+		defer resp.Body.Close()
+		if resp.StatusCode != code {
+			t.Fatalf("session %s returned %d, want %d", sid, resp.StatusCode, code)
+		}
+	}
+	check("s1", req, http.StatusConflict)
+	resp := do(t, http.MethodPost, fx.ts.URL+"/internal/v1/device/register", token, map[string]any{"pubkey": "pk", "e2ee": true})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("register returned %d", resp.StatusCode)
+	}
+	check("new", req, http.StatusBadRequest)
+	check("s1", map[string]any{}, http.StatusConflict)
+	check("s1", map[string]any{"envelope": env, "client": "private"}, http.StatusBadRequest)
+	check("s1", map[string]any{"envelope": map[string]any{"client": "private"}}, http.StatusBadRequest)
+	check("s1", req, http.StatusAccepted)
+	cmds, err := fx.st.DeliverPendingDeviceCommands(t.Context(), id, 64)
+	if err != nil || len(cmds) != 1 || cmds[0].Kind != domain.DeviceCmdSessionControl || cmds[0].SessionID == nil || *cmds[0].SessionID != "s1" || !strings.Contains(string(cmds[0].Envelope), "opaque-value") {
+		t.Fatalf("bad command routing: %#v err %v", cmds, err)
+	}
+}

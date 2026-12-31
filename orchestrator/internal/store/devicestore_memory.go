@@ -309,6 +309,14 @@ func (m *MemStore) MaxDeviceEventSeq(_ context.Context, deviceID, sessionID stri
 func (m *MemStore) CreateDeviceCommand(_ context.Context, c *domain.DeviceCommand) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if c.Kind == domain.DeviceCmdSessionControl {
+		cutoff := c.CreatedAt.Add(-24 * time.Hour)
+		for id, prior := range m.deviceCommands {
+			if prior.DeviceID == c.DeviceID && prior.Kind == c.Kind && prior.CreatedAt.Before(cutoff) {
+				delete(m.deviceCommands, id)
+			}
+		}
+	}
 	m.deviceCommands[c.ID] = *c
 	return nil
 }
