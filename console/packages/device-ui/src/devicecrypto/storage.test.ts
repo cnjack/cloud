@@ -5,7 +5,7 @@
  * thin IDB translation of the same logic, used in the browser only).
  */
 import { describe, expect, it } from 'vitest';
-import { createMemoryCekStore, createMemoryPairingSessionStore } from './storage';
+import { createIdbCekStore, createMemoryCekStore, createMemoryPairingSessionStore } from './storage';
 
 describe('memory CekStore', () => {
   it('round-trips a CEK per device and bumps the version on writes', async () => {
@@ -56,4 +56,19 @@ describe('memory PairingSessionStore', () => {
     await store.delete('d1');
     expect(await store.get('d1')).toBeNull();
   });
+});
+
+it('invalidates only the device changed by another tab without echoing the event', () => {
+  const channel: Pick<BroadcastChannel, 'onmessage' | 'postMessage'> = {
+    onmessage: null,
+    postMessage: () => { throw new Error('must not echo invalidation'); },
+  };
+  const store = createIdbCekStore(channel);
+  const seen: string[] = [];
+  const stop = store.subscribe(id => seen.push(id));
+  channel.onmessage?.call(channel as BroadcastChannel, new MessageEvent('message', { data: 'changed' }));
+  stop();
+  expect(seen).toEqual(['changed']);
+  expect(store.version('changed')).toBe(1);
+  expect(store.version('unrelated')).toBe(0);
 });

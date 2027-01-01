@@ -17,6 +17,8 @@ type DeviceEvent struct {
 const (
 	// DeviceEventStatus announces an online/offline transition; Data {"online"}.
 	DeviceEventStatus = "device.status"
+	// DeviceEventPairingsChanged is an empty invalidation hint after rekey.
+	DeviceEventPairingsChanged = "device.pairings_changed"
 	// DeviceEventSessionEvent notifies a durable event landed; Data
 	// {"session_id","seq","kind","payload"}.
 	DeviceEventSessionEvent = "session.event"

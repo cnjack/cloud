@@ -235,6 +235,41 @@ func TestUnapprovedClientCannotReviewPairings(t *testing.T) {
 	}
 }
 
+func TestDesktopPairingHistoryOptIn(t *testing.T) {
+	fx := setupDevice(t)
+	token, deviceID, owner := onlineDevice(t, fx)
+	approved := createPairing(t, fx, deviceID, owner, "approved browser")
+	pending := createPairing(t, fx, deviceID, owner, "new client")
+	approvePairing(t, fx, token, approved, "fixture-wrap")
+	for _, tc := range []struct {
+		query   string
+		history bool
+		want    int
+	}{
+		{"", false, 1}, {"?history=1", true, 2}, {"?history=1&status=pending", false, 1},
+	} {
+		resp := do(t, http.MethodGet, fx.ts.URL+"/internal/v1/device/pairings"+tc.query, token, nil)
+		var out struct {
+			History  bool             `json:"history"`
+			Pairings []map[string]any `json:"pairings"`
+		}
+		decode(t, resp, &out)
+		if resp.StatusCode != 200 || out.History != tc.history || len(out.Pairings) != tc.want {
+			t.Fatalf("%s history=%t len=%d", tc.query, out.History, len(out.Pairings))
+		}
+		seen := map[string]any{}
+		for _, p := range out.Pairings {
+			seen[p["id"].(string)] = p["status"]
+			if tc.history && (p["pubkey"] != nil || p["wrap"] != nil) {
+				t.Fatal("history exposed key material")
+			}
+		}
+		if seen[pending] != "pending" || tc.history && seen[approved] != "approved" {
+			t.Errorf("unexpected rows for %s", tc.query)
+		}
+	}
+}
+
 func TestDeviceRekeyRevokesTargetAndRewrapsRemainingClients(t *testing.T) {
 	fx := setupDevice(t)
 	token, deviceID, owner := onlineDevice(t, fx)
@@ -244,6 +279,8 @@ func TestDeviceRekeyRevokesTargetAndRewrapsRemainingClients(t *testing.T) {
 	approvePairing(t, fx, token, revokedID, "old-phone-wrap")
 	approvePairing(t, fx, token, keptID, "old-browser-wrap")
 
+	events, unsubscribe := fx.srv.deviceHub.Subscribe(deviceID)
+	defer unsubscribe()
 	resp := do(t, http.MethodPost, fx.ts.URL+"/internal/v1/device/pairings/rekey", token,
 		map[string]any{
 			"revoke_pairing_id": revokedID,
@@ -256,6 +293,15 @@ func TestDeviceRekeyRevokesTargetAndRewrapsRemainingClients(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("rekey: status=%d want 200", resp.StatusCode)
 	}
+	select {
+	case e := <-events:
+		if e.Type != "device.pairings_changed" || len(e.Data) != 0 {
+			t.Fatalf("unexpected event %q, %d fields", e.Type, len(e.Data))
+		}
+	default:
+		t.Fatal("no invalidation for open tabs after committed revocation")
+	}
+
 	_ = resp.Body.Close()
 
 	revoked := pairingStatus(t, fx, deviceID, owner, revokedID)

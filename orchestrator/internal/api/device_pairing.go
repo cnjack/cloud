@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cnjack/jcloud/internal/domain"
+	"github.com/cnjack/jcloud/internal/sse"
 	"github.com/cnjack/jcloud/internal/store"
 )
 
@@ -167,7 +168,7 @@ func (s *Server) handleGetDevicePairing(w http.ResponseWriter, r *http.Request) 
 type devicePairingView struct {
 	ID         string     `json:"id"`
 	Label      string     `json:"label"`
-	Pubkey     string     `json:"pubkey"`
+	Pubkey     string     `json:"pubkey,omitempty"`
 	Status     string     `json:"status"`
 	CreatedAt  time.Time  `json:"created_at"`
 	ResolvedAt *time.Time `json:"resolved_at,omitempty"`
@@ -190,6 +191,9 @@ func (s *Server) handleListDevicePairings(w http.ResponseWriter, r *http.Request
 		return
 	}
 	status := r.URL.Query().Get("status")
+	// Opt in on the device-only route. Legacy inbox clients still get pending
+	// records and the approval flow can request approved public keys separately.
+	history := status == "" && r.URL.Query().Get("history") == "1"
 	if status == "" {
 		status = domain.DevicePairingPending
 	}
@@ -203,11 +207,20 @@ func (s *Server) handleListDevicePairings(w http.ResponseWriter, r *http.Request
 	views := make([]devicePairingView, 0, len(pairings))
 	for i := range pairings {
 		s.settlePairingExpiry(r, &pairings[i], now)
-		if s.effectivePairingStatus(&pairings[i], now) == status {
-			views = append(views, pairingView(&pairings[i], status))
+		effective := s.effectivePairingStatus(&pairings[i], now)
+		if history || effective == status {
+			view := pairingView(&pairings[i], effective)
+			if history {
+				view.Pubkey = ""
+			}
+			views = append(views, view)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"pairings": views})
+	out := map[string]any{"pairings": views}
+	if history {
+		out["history"] = true
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) requireApprovedClientPairing(w http.ResponseWriter, r *http.Request, deviceID, pairingID string) *domain.DevicePairing {
@@ -522,6 +535,9 @@ func (s *Server) handleRekeyDevicePairings(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "internal", "could not commit pairing revocation")
 		return
 	}
+	// Publish only after the generation and all replacement wraps have committed.
+	// Each browser checks its own pairing. No identifiers or keys ride the hint.
+	s.publishDeviceEvent(d.ID, sse.DeviceEventPairingsChanged, map[string]any{})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status": "ok", "revoked_pairing_id": target.ID, "key_gen": req.KeyGen,
 	})

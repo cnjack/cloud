@@ -57,7 +57,13 @@ export function createDeviceCrypto(store: CekStore): DeviceCrypto {
 /** IndexedDB in the browser; the memory stub elsewhere (tests, SSR-less tools). */
 const hasIdb = typeof indexedDB !== 'undefined';
 
-export const sharedCekStore: CekStore = hasIdb ? createIdbCekStore() : createMemoryCekStore();
+function sharedChannel() {
+  try {
+    if (typeof window.BroadcastChannel === 'function') return new window.BroadcastChannel('jcode-device-cek-changed');
+  } catch { /* Storage partition unavailable. Device refresh still checks the generation. */ }
+}
+
+export const sharedCekStore: CekStore = hasIdb ? createIdbCekStore(sharedChannel()) : createMemoryCekStore();
 
 export const sharedPairingSessions: PairingSessionStore = hasIdb
   ? createIdbPairingSessionStore()

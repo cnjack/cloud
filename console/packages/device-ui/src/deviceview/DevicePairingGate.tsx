@@ -16,7 +16,9 @@ import { Lock } from '@phosphor-icons/react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Device } from '../api/devices';
-import { useDeviceCrypto } from '../api/DeviceApiProvider';
+import { useQueryClient } from '@tanstack/react-query';
+import { dqk } from '../api/deviceQueries';
+import { useDeviceApi, useDeviceCrypto } from '../api/DeviceApiProvider';
 import type { DeviceCrypto } from '../devicecrypto/provider';
 import { DevicePairingCard } from './DevicePairingCard';
 import styles from './DevicePairingGate.module.css';
@@ -39,33 +41,36 @@ export function DevicePairingGate({ device, children, guideLink, fullscreen, cry
   const deviceId = device?.id ?? '';
   const providerCrypto = useDeviceCrypto();
   const keySource = crypto ?? providerCrypto;
-  // null = still resolving the local CEK; render nothing rather than flash
-  // ciphertext for a beat.
-  const [hasKey, setHasKey] = useState<boolean | null>(gated ? null : true);
+  const qc = useQueryClient();
+  const api = useDeviceApi();
+  const [checked, setChecked] = useState<{ id: string; allowed: boolean } | null>(null);
 
   useEffect(() => {
-    if (!gated) {
-      setHasKey(true);
-      return;
-    }
-    let cancelled = false;
+    if (!gated) return;
+    let sequence = 0;
     const check = async () => {
-      const key = await keySource.getKey(deviceId);
-      if (!cancelled) setHasKey(key !== null);
+      const current = ++sequence;
+      const key = await keySource.getKey(deviceId).catch(() => null);
+      if (current !== sequence) return;
+      if (!key) {
+        api.control?.clearDevice(deviceId);
+        qc.removeQueries({ queryKey: dqk.deviceSessions(deviceId) });
+      }
+      setChecked({ id: deviceId, allowed: !!key });
     };
-    setHasKey(null);
     void check();
-    // put/delete bumps the store version (a completed pairing lands here), so
-    // the gate re-resolves and unlocks without a reload.
-    const unsubscribe = keySource.store.subscribe(() => void check());
+    const unsubscribe = keySource.store.subscribe(id => {
+      if (id === deviceId) void check();
+    });
     return () => {
-      cancelled = true;
+      sequence++;
       unsubscribe();
     };
-  }, [gated, deviceId, keySource]);
+  }, [gated, deviceId, keySource, api, qc]);
 
-  if (!gated || hasKey === true) return <>{children}</>;
-  if (hasKey === null) return null;
+  if (!gated) return <>{children}</>;
+  if (checked?.id !== deviceId) return null;
+  if (checked.allowed) return <>{children}</>;
 
   return (
     <div

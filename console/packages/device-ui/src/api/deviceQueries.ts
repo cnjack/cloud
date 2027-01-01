@@ -28,7 +28,16 @@ export function sortDeviceSessions(sessions: DeviceSession[]): DeviceSession[] {
 
 export function useDevices() {
   const api = useDeviceApi();
-  return useQuery({ queryKey: dqk.devices, queryFn: () => api.listDevices() });
+  return useQuery({
+    queryKey: dqk.devices,
+    queryFn: () => api.listDevices(),
+    // Device lists have no session stream. Also cover rotations missed on
+    // another relay replica, a sleeping tab or a broken EventSource.
+    refetchInterval: query => query.state.data?.some(d => d.e2ee) ? 10_000 : false,
+    refetchIntervalInBackground: true,
+    refetchOnReconnect: 'always',
+    refetchOnWindowFocus: 'always',
+  });
 }
 
 export function useDeviceSessions(deviceId: string, refetchInterval = 10_000) {

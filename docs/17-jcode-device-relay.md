@@ -86,6 +86,7 @@ users ──< devices ──< device_sessions ──< device_events (seq 只追�
 | POST | `/internal/v1/device/sessions/{sid}/events` | 批量追加 durable 事件：`{events:[{seq, kind, payload}]}`（kind 明文字符串、payload 任意 JSON 原样存，服务端不解析仅透传）；`(device_id, sid, seq)` 冲突幂等跳过；响应 `{accepted:[seq…], conflicted:[seq…], max_seq}` |
 | POST | `/internal/v1/device/sessions/{sid}/ephemeral` | 实时流式事件 `{kind, payload}`：不落库，仅推 SSE hub（`session.delta`），响应 202 |
 | GET | `/internal/v1/device/pairings?status=pending` | 列出本设备的配对请求（默认 pending）：`{pairings:[{id,label,created_at}]}`；超过 10 分钟的 pending 在此惰性结算为 expired（§6.3） |
+| GET | `/internal/v1/device/pairings?history=1` | 仅设备令牌可查本设备全状态记录，返回 `{history:true,pairings:[...]}`。不返回密钥、包裹或公钥。显式 status 筛选优先。旧服务不返回 history 标记时，桌面补查 approved 并按 ID 合并。 |
 | POST | `/internal/v1/device/pairings/{pid}/respond` | 设备审批配对 `{approve, key_gen?, wrap?}`：approve 必须带当前 `key_gen` 与 ECIES 包裹的 CEK（`wrap`，原样存）；同结果重复 respond 幂等，竞争结果/旧代次 → 409；已过期 → 409 `pairing_expired`；他人配对 404 |
 | POST | `/internal/v1/device/revoke` | 吊销自己的 device token（`jcode logout`）：204，立即生效（下一个请求即 401，天然幂等） |
 | POST | `/internal/v1/device/artifact-shares/intents` | 创建加密 Artifact 快照 intent：只接收 `{protocol,artifact_id,revision,ciphertext_size,expires_in_seconds}`；不接收标题、路径、MIME 或明文内容。返回同源 upload/complete 路径与 public `base_url`。 |
@@ -245,6 +246,8 @@ CREATE TABLE device_pairings (
 desktop 持久展示全部配对审计记录（pending/approved/denied/expired/revoked），而不是只展示进程内 pending inbox。只有 desktop/device-token 路径可以 revoke。
 
 revoke 必须原子提交目标状态和换代结果：desktop 生成 gen N+1 CEK，为除目标外的每个 approved 客户端按其原始 P-256 pubkey 重包裹新 CEK，调用 device-token rekey 端点；服务端在同一事务中把目标置为 revoked、更新其余 wrap、更新 `devices.key_gen`。官方客户端在打开设备时轮询自己的 pairing 状态：仍 approved 且 `key_gen` 增加时用持久保存的 pairing 私钥解新 wrap；revoked 时清除 CEK，回到配对门。目标拿不到 N+1 CEK，因此不能解密后续内容。
+
+设备换代事务成功后，通过该设备的 SSE 通道发送 `device.pairings_changed`，数据为 `{}`。它仅触发重新校验，不携带配对标识、密钥或内容。活动页面收到通知后核对授权，重连、重新聚焦和定期检查覆盖漏收。被撤销端关闭会话视图和输入、清除本设备密钥与解密缓存并回到配对页。其他已批准端使用自己的新包裹更新密钥。最后一个已批准端被撤销后，桌面可立即收回失效的中继控制权，本地控制权不变。
 
 任何 rekey/revoke 部分失败都必须显式报错；不得只改状态而不换钥，也不得只换本地钥而不提交服务端记录。
 

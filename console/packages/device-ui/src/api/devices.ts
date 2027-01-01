@@ -202,6 +202,7 @@ export interface DevicePairingRecord {
 
 /** SSE frame from GET /devices/{id}/stream. */
 export type DeviceStreamFrame =
+  | { event: 'device.pairings_changed'; data: Record<string, never> }
   | { event: 'device.status'; data: { online: boolean } }
   | { event: 'session.event'; data: { session_id: string; seq: number; kind: string; payload: DeviceSessionEvent['payload'] } }
   | { event: 'session.delta'; data: { session_id: string; kind: string; payload: DeviceSessionEvent['payload'] } };
@@ -494,7 +495,7 @@ export function createDeviceApi(token: TokenSource, options: DeviceApiOptions = 
         }
       };
       es.onopen = () => cb.onOpen?.();
-      for (const t of ['device.status', 'session.event', 'session.delta']) {
+      for (const t of ['device.status', 'device.pairings_changed', 'session.event', 'session.delta']) {
         es.addEventListener(t, handle as EventListener);
       }
       es.onerror = (err) => cb.onError?.(err);

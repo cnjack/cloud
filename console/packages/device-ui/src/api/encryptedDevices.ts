@@ -116,16 +116,26 @@ export function withDeviceCrypto(api: DeviceApi, crypto: DeviceCrypto): DeviceAp
           // Refresh the authorized pairing before the capability probe.
           // A rotation is not a credential failure, and can land before the
           // host has republished the session index.
+          // A re-pair or a second refresh can finish while this request is
+          // in flight. Never drop a replacement credential on a stale reply.
+          const version = crypto.store.version(d.id);
+          const forget = async () => {
+            if (crypto.store.version(d.id) !== version) return;
+            await crypto.store.delete(d.id);
+            for (const slot of history.keys()) {
+              if (JSON.parse(slot)[0] === d.id) history.delete(slot);
+            }
+          };
           const generation = await crypto.getKeyGen(d.id);
           if (generation != null && d.key_gen && generation < d.key_gen) {
             const stored = await crypto.store.get(d.id);
             if (!stored?.pairingId) {
-              await crypto.store.delete(d.id);
+              await forget();
               return d;
             }
             const state = await api.getPairing(d.id, stored.pairingId);
             if (state.status !== 'approved') {
-              await crypto.store.delete(d.id);
+              await forget();
               return d;
             }
             if (state.key_gen > stored.keyGen) await advancePairing(crypto.store, d.id, stored, state);
@@ -135,7 +145,7 @@ export function withDeviceCrypto(api: DeviceApi, crypto: DeviceCrypto): DeviceAp
             const capabilities = await readStored<Device['capabilities']>(d.id, d.capabilities);
             return { ...d, capabilities: capabilities ?? undefined };
           } catch {
-            await crypto.store.delete(d.id);
+            await forget();
             return d;
           }
         }),
@@ -229,7 +239,7 @@ export function withDeviceCrypto(api: DeviceApi, crypto: DeviceCrypto): DeviceAp
       api.streamDevice(deviceId, {
         ...cb,
         onFrame: (frame: DeviceStreamFrame) => {
-          if (frame.event === 'device.status' || !isEnvelope(frame.data.payload)) {
+          if (frame.event === 'device.status' || frame.event === 'device.pairings_changed' || !isEnvelope(frame.data.payload)) {
             cb.onFrame(frame);
             return;
           }

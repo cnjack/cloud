@@ -7,9 +7,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DeviceApiProvider } from '../api/DeviceApiProvider';
-import type { Device, DeviceApi } from '../api/devices';
+import { dqk, useDevices, useDeviceSessions } from '../api/deviceQueries';
+import { withDeviceCrypto } from '../api/encryptedDevices';
+import { useDeviceSessionStream } from '../hooks/useDeviceSessionStream';
+import type { Device, DeviceApi, DeviceStreamCallbacks } from '../api/devices';
 import { createDeviceCrypto } from '../devicecrypto/provider';
 import { createMemoryCekStore } from '../devicecrypto/storage';
 import { DevicePairingGate } from './DevicePairingGate';
@@ -138,5 +141,51 @@ describe('DevicePairingGate', () => {
     });
     await waitFor(() => expect(screen.getByTestId('gated-surface')).toBeTruthy());
     expect(screen.queryByTestId('device-pairing-gate')).toBeNull();
+  });
+});
+
+describe('live pairing revocation', () => {
+  it.each(['rotation', 'reconnect'])('locks an open session without a reload on %s', async (reason) => {
+    const { store, crypto } = makeRig();
+    const id = 'dev-gate';
+    await store.put(id, { pairingId: 'current', cek: CEK_RAW, keyGen: 1 });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(dqk.deviceSessions('other'), ['untouched']);
+    let generation = 1;
+    let stream: DeviceStreamCallbacks | undefined;
+    const close = vi.fn();
+    const backend: Partial<DeviceApi> = {
+      listDevices: async () => [makeDevice({ e2ee: true, key_gen: generation })],
+      getPairing: async () => ({ status: 'revoked', key_gen: 2 }),
+      listSessionEvents: async () => [],
+      listSessions: async () => [{ session_id: 's', status: 'idle', updated_at: '', meta: { title: 'private title' } }],
+      streamDevice: (_, cb) => { stream = cb; return { close }; },
+    };
+    const api = withDeviceCrypto(backend as DeviceApi, crypto);
+    function Session() {
+      useDeviceSessionStream(id, 's');
+      const sessions = useDeviceSessions(id);
+      return <button>{sessions.data?.[0]?.meta?.title}</button>;
+    }
+    function Page() {
+      const devices = useDevices();
+      return devices.data ? <DevicePairingGate device={devices.data[0]}><Session /></DevicePairingGate> : null;
+    }
+    render(<QueryClientProvider client={qc}>
+      <DeviceApiProvider api={api} crypto={crypto}><Page /></DeviceApiProvider>
+    </QueryClientProvider>);
+    expect(await screen.findByText('private title')).toBeTruthy();
+    expect(stream).toBeDefined();
+    generation = 2;
+    act(() => {
+      if (reason === 'rotation') stream!.onFrame({ event: 'device.pairings_changed', data: {} });
+      else stream!.onOpen?.();
+    });
+    expect(await screen.findByTestId('device-pairing-gate')).toBeTruthy();
+    expect(screen.queryByText('private title')).toBeNull();
+    expect(close).toHaveBeenCalled();
+    expect(await store.get(id)).toBeNull();
+    expect(qc.getQueryData(dqk.deviceSessions(id))).toBeUndefined();
+    expect(qc.getQueryData(dqk.deviceSessions('other'))).toEqual(['untouched']);
   });
 });

@@ -542,3 +542,17 @@ describe('offline pairing revocation', () => {
     }
   });
 });
+
+it('does not erase a new pairing when a previous revocation check finishes late', async () => {
+  const { crypto: keys, store } = cryptoWithCek();
+  await store.put(DEVICE, { pairingId: 'old', keyGen: 1, cek: CEK_RAW });
+  const server = fakeInner({
+    listDevices: async () => [{ id: DEVICE, name: 'd', online: true, e2ee: true, key_gen: 2 }],
+    getPairing: async () => {
+      await store.put(DEVICE, { pairingId: 'new', keyGen: 2, cek: CEK_RAW });
+      return { status: 'revoked', key_gen: 2 };
+    },
+  });
+  await withDeviceCrypto(server.api, keys).listDevices();
+  expect((await store.get(DEVICE))?.pairingId).toBe('new');
+});

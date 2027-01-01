@@ -55,6 +55,13 @@ export class DeviceControl {
   view(device: string, session: string) { return this.views.get(this.key(device, session)); }
   clear(device: string, session: string) { this.views.delete(this.key(device, session)); }
 
+  clearDevice(device: string) {
+    // Preserve unresolved receipts: re-pairing must not replay a write.
+    for (const key of this.views.keys()) {
+      if (JSON.parse(key)[0] === device) this.views.delete(key);
+    }
+  }
+
   private unresolved(id: string): Pending | undefined {
     if (this.pending.has(id)) return this.pending.get(id);
     try {
@@ -91,6 +98,7 @@ export class DeviceControl {
 
   async update(device: string, session: string, action: ControlAction): Promise<ControlView> {
     const id = this.key(device, session);
+    const version = this.keys.store.version(device);
     const before = this.views.get(id);
     const pending = this.unresolved(id);
     if (pending && !this.writing.has(id)) {
@@ -115,6 +123,7 @@ export class DeviceControl {
       expires_at: started + (v.expires_at - host),
       request_until: v.request_until ? started + (v.request_until - host) : undefined,
     } : v;
+    if (this.keys.store.version(device) !== version) throw unavailable();
     this.views.set(id, local);
     return local;
   }

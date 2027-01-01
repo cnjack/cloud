@@ -336,6 +336,9 @@ JSON
   pview="$(http_body "$(j9_get_code "/api/v1/devices/$J9_DEVICE_ID/pairings/$pid")")"
   pstatus="$(printf '%s' "$pview" | jq -r '.status // empty')"
   assert_eq J9-S3 "pairing resolves to approved" "approved" "$pstatus"
+  local history
+  history="$(curl -fsS "http://127.0.0.1:$J9_WEB_PORT/api/cloud/pairings" | jq -r --arg pid "$pid" '.pairings[] | select(.id == $pid) | .status')"
+  assert_eq J9-S3 "Desktop can select the approved client for revocation" "approved" "$history"
   printf '%s' "$pview" | jq -r '.wrap // empty' >"$J9_HOME/wrap.json"
   if [ ! -s "$J9_HOME/wrap.json" ]; then
     fail J9-S3 "approved pairing carries no wrap blob (view: $(printf '%.200s' "$pview"))"
