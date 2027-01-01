@@ -7,6 +7,8 @@
  * seq dedupe makes the overlap harmless.
  */
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { dqk } from '../api/deviceQueries';
 import { useDeviceApi } from '../api/DeviceApiProvider';
 import type { DeviceStreamHandle } from '../api/devices';
 import {
@@ -45,6 +47,7 @@ function reducer(s: Wrap, a: Action): Wrap {
 
 export function useDeviceSessionStream(deviceId: string, sessionId: string | undefined) {
   const api = useDeviceApi();
+  const qc = useQueryClient();
   const [wrap, dispatch] = useReducer(reducer, undefined, () => ({
     state: initialDeviceSessionState(),
   }));
@@ -99,12 +102,18 @@ export function useDeviceSessionStream(deviceId: string, sessionId: string | und
         onOpen: () => {
           if (cancelled) return;
           setPhase('live');
+          void qc.invalidateQueries({ queryKey: dqk.devices });
           invalidate();
           // The stream has no resume cursor — close any gap from the downtime.
           refill(lastSeqRef.current);
         },
         onFrame: (frame) => {
           if (cancelled) return;
+          if (frame.event === 'device.pairings_changed') {
+            // The event carries no client identity. Re-read our own pairing.
+            void qc.invalidateQueries({ queryKey: dqk.devices });
+            return;
+          }
           if (frame.event === 'device.status') {
             setOnline(frame.data.online === true);
             return;
@@ -136,7 +145,7 @@ export function useDeviceSessionStream(deviceId: string, sessionId: string | und
       handle?.close();
       if (handleRef.current === handle) handleRef.current = null;
     };
-  }, [api, deviceId, sessionId, nonce]);
+  }, [api, qc, deviceId, sessionId, nonce]);
 
   // Explicit reconnect after a fatal stream error (non-200 → EventSource dies).
   const reconnect = useCallback(() => {

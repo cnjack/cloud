@@ -153,15 +153,24 @@ interface StoredCekRecord {
 
 /**
  * createIdbCekStore persists CEKs in IndexedDB (serialized as byte arrays —
- * structured-clone friendly). Version/subscribe tracking is in-memory: the
- * console is a single-tab writer, so cross-tab invalidation is out of scope.
+ * structured-clone friendly). The shared web store broadcasts only the
+ * device ID. Other tabs re-read their own IndexedDB entry on invalidation.
  */
-export function createIdbCekStore(): CekStore {
+export function createIdbCekStore(channel?: Pick<BroadcastChannel, 'onmessage' | 'postMessage'>): CekStore {
   const versions = new Map<string, number>();
   const subs = new Set<(deviceId: string) => void>();
   const bump = (deviceId: string) => {
     versions.set(deviceId, (versions.get(deviceId) ?? 0) + 1);
     for (const cb of subs) cb(deviceId);
+  };
+  if (channel) {
+    channel.onmessage = event => {
+      if (typeof event.data === 'string') bump(event.data);
+    };
+  }
+  const changed = (deviceId: string) => {
+    bump(deviceId);
+    channel?.postMessage(deviceId);
   };
   return {
     get: async (deviceId) => {
@@ -183,11 +192,11 @@ export function createIdbCekStore(): CekStore {
         history: cek.history,
       };
       await idbPut(CEK_STORE, deviceId, rec);
-      bump(deviceId);
+      changed(deviceId);
     },
     delete: async (deviceId) => {
       await idbDelete(CEK_STORE, deviceId);
-      bump(deviceId);
+      changed(deviceId);
     },
     version: (deviceId) => versions.get(deviceId) ?? 0,
     subscribe: (cb) => {
